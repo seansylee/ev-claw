@@ -2,6 +2,9 @@ import { query } from "@anthropic-ai/claude-agent-sdk";
 import { config } from "../config.js";
 import { buildContext, type Trigger } from "./contextBuilder.js";
 import { insertMessage } from "../db/repositories/messages.js";
+import { evClawTools, EV_CLAW_TOOL_NAMES } from "./tools/index.js";
+
+const QUERY_TIMEOUT_MS = 60_000;
 
 /**
  * Runs one full turn: persist the incoming trigger, build the context prompt
@@ -9,8 +12,17 @@ import { insertMessage } from "../db/repositories/messages.js";
  * persist the reply, and return it.
  *
  * Each call is an independent, fresh query() — no SDK session resume (see
- * PLAN.md "Verified SDK facts" for why). Still no tools/DB-backed tasks yet;
- * those land in M3-M5.
+ * PLAN.md "Verified SDK facts" for why). Custom task tools are enabled and
+ * auto-allowed (all low-risk, local DB mutations); built-in tools (Bash,
+ * Write, etc.) stay disabled until M5 adds the canUseTool confirmation gate.
+ *
+ * Every call is bounded by QUERY_TIMEOUT_MS via abortController. Without
+ * this, a single hung query() (network stall, SDK-internal issue, etc.)
+ * wedges the interactive/background lane forever — everything queued behind
+ * it in that lane silently never runs. Found live: a chat message hung with
+ * no error and no reply, blocking a later test message queued right behind
+ * it in the same lane. Always persists *some* assistant reply so the lane
+ * can move on and the conversation history stays consistent.
  */
 export async function runTurn(trigger: Trigger, opts: { discordMessageId?: string } = {}): Promise<string> {
   insertMessage({
@@ -21,22 +33,38 @@ export async function runTurn(trigger: Trigger, opts: { discordMessageId?: strin
   });
 
   const prompt = buildContext(trigger);
+  const abortController = new AbortController();
+  const timer = setTimeout(() => abortController.abort(), QUERY_TIMEOUT_MS);
 
   let finalText = "";
-  for await (const message of query({
-    prompt,
-    options: {
-      model: config.model,
-      tools: [], // no built-in tools yet — see M1/M5 in PLAN.md
-      maxTurns: 1,
-    },
-  })) {
-    if (message.type === "result") {
-      finalText =
-        message.subtype === "success"
-          ? message.result
-          : `(agent error: ${message.subtype} — ${message.errors.join("; ")})`;
+  try {
+    for await (const message of query({
+      prompt,
+      options: {
+        model: config.model,
+        tools: [], // no built-in tools yet — see M1/M5 in PLAN.md
+        mcpServers: { "ev-claw": evClawTools },
+        allowedTools: EV_CLAW_TOOL_NAMES,
+        maxTurns: 8, // allow a few tool-call round trips per user prompt
+        abortController,
+      },
+    })) {
+      if (message.type === "result") {
+        finalText =
+          message.subtype === "success"
+            ? message.result
+            : `(agent error: ${message.subtype} — ${message.errors.join("; ")})`;
+      }
     }
+  } catch (err) {
+    if (abortController.signal.aborted) {
+      console.error(`[brain] query() timed out after ${QUERY_TIMEOUT_MS}ms and was aborted`);
+      finalText = `(that took longer than ${QUERY_TIMEOUT_MS / 1000}s and was cancelled — please try again)`;
+    } else {
+      throw err;
+    }
+  } finally {
+    clearTimeout(timer);
   }
 
   const reply = finalText || "(no response)";

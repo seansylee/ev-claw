@@ -18,6 +18,7 @@ describe("buildContext", () => {
   beforeEach(async () => {
     const { getDb } = await import("../db/client.js");
     getDb().exec("DELETE FROM messages");
+    getDb().exec("DELETE FROM tasks");
   });
 
   it("has no 'Recent conversation' section when history is empty", async () => {
@@ -64,5 +65,26 @@ describe("buildContext", () => {
     expect(text).not.toContain("msg-4\n");
     expect(text).toContain("msg-5");
     expect(text).toContain("msg-29");
+  });
+
+  it("includes an 'Active tasks' section, but excludes done/cancelled tasks", async () => {
+    const { createTask, updateTaskStatus } = await import("../db/repositories/tasks.js");
+    const { buildContext } = await import("./contextBuilder.js");
+
+    createTask({ title: "open task" });
+    const done = createTask({ title: "finished task" });
+    updateTaskStatus(done, "done");
+
+    const text = buildContext({ type: "chat", content: "status?" });
+
+    expect(text).toContain("Active tasks");
+    expect(text).toContain("open task");
+    expect(text).not.toContain("finished task");
+  });
+
+  it("has no 'Active tasks' section when the backlog is empty", async () => {
+    const { buildContext } = await import("./contextBuilder.js");
+    const text = buildContext({ type: "chat", content: "hi" });
+    expect(text).not.toContain("Active tasks");
   });
 });

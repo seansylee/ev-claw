@@ -68,3 +68,8 @@ export function updateNextRun(id: number, nextRunAt: number, lastRunAt: number):
 export function setEnabled(id: number, enabled: boolean): void {
   getDb().prepare(`UPDATE scheduled_jobs SET enabled = ? WHERE id = ?`).run(enabled ? 1 : 0, id);
 }
+
+export function jobExistsWithType(jobType: JobType): boolean {
+  const row = getDb().prepare(`SELECT 1 FROM scheduled_jobs WHERE job_type = ? LIMIT 1`).get(jobType);
+  return row !== undefined;
+}

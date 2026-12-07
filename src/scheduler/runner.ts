@@ -2,6 +2,7 @@ import { runTurn } from "../agent/brain.js";
 import { notifyOwner } from "../discord/notify.js";
 import { getRecentJobRuns, insertJobRun, type JobRunStatus } from "../db/repositories/jobRuns.js";
 import type { ScheduledJobRow } from "../db/repositories/scheduledJobs.js";
+import { getNextActionableTask, getTask } from "../db/repositories/tasks.js";
 import { runWatchdogCheck } from "./watchdog.js";
 import { classifyWatchdogTransition } from "./watchdogAlert.js";
 
@@ -51,9 +52,32 @@ async function dispatch(job: ScheduledJobRow): Promise<{ status: JobRunStatus; s
       return { status: "success", summary: "reminder sent" };
     }
 
-    case "task_runner":
-      // Lands in M4 — the autonomous task backlog doesn't exist yet.
-      return { status: "skipped", summary: "task_runner not implemented until M4" };
+    case "task_runner": {
+      const task = getNextActionableTask();
+      if (!task) {
+        return { status: "skipped", summary: "No actionable tasks in the backlog" };
+      }
+
+      const statusBefore = task.status;
+      const reply = await runTurn({
+        type: "task_step",
+        content: `Advance task #${task.id} ("${task.title}") from your active tasks list above. Use update_task_status to record real progress: mark it done if it's actually complete, blocked if you're missing information or capabilities to proceed (explain why in notes), or update its notes with a concrete next step otherwise. Keep your reply brief — the user isn't watching live.`,
+      });
+
+      const after = getTask(task.id);
+      const statusChanged = after !== undefined && after.status !== statusBefore;
+
+      // Only DM the user when the task's status actually changed — avoids a
+      // notification every 10-15 minutes for ticks that made no real progress.
+      if (statusChanged) {
+        await notifyOwner(`🧩 Task #${task.id} "${task.title}" is now ${after.status}.\n${reply}`);
+      }
+
+      return {
+        status: "success",
+        summary: `Reviewed task #${task.id} (${statusBefore} -> ${after?.status ?? "unknown"})`,
+      };
+    }
 
     default:
       // job_type comes from the DB at runtime, so guard against unexpected
