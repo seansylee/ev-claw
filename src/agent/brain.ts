@@ -30,6 +30,7 @@ export async function runTurn(trigger: Trigger, opts: { discordMessageId?: strin
     content: trigger.content,
     triggerType: trigger.type,
     discordMessageId: opts.discordMessageId,
+    conversationId: trigger.channel?.conversationId,
   });
 
   const prompt = buildContext(trigger);
@@ -73,6 +74,7 @@ export async function runTurn(trigger: Trigger, opts: { discordMessageId?: strin
     role: "assistant",
     content: reply,
     triggerType: trigger.type,
+    conversationId: trigger.channel?.conversationId,
   });
 
   return reply;

@@ -4,7 +4,9 @@ import { describe, expect, it } from "vitest";
 // each test in this file uses a fresh Lane import since vitest isolates
 // module state per test file (not per test), so we assert on relative
 // ordering rather than absolute state.
-import { backgroundLane, interactiveLane } from "./queue.js";
+import { backgroundLane, interactiveLaneFor } from "./queue.js";
+
+const interactiveLane = interactiveLaneFor("test-channel");
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -70,5 +72,27 @@ describe("Lane", () => {
     gate.resolve();
     await new Promise((r) => setTimeout(r, 20));
     expect(order).toEqual(["background", "interactive"]);
+  });
+
+  it("each conversation gets its own lane, so a slow channel doesn't block another", async () => {
+    const order: string[] = [];
+    const gate = deferred<void>();
+
+    expect(interactiveLaneFor("chan-a")).toBe(interactiveLaneFor("chan-a"));
+
+    interactiveLaneFor("chan-a").enqueue(async () => {
+      await gate.promise;
+      order.push("a");
+    });
+    interactiveLaneFor("chan-b").enqueue(async () => {
+      order.push("b");
+    });
+
+    await new Promise((r) => setTimeout(r, 20));
+    expect(order).toEqual(["b"]);
+
+    gate.resolve();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(order).toEqual(["b", "a"]);
   });
 });

@@ -6,7 +6,7 @@
  * jobs never race on the same DB rows or double-fire a tool; the lanes
  * themselves run concurrently with each other.
  */
-class Lane {
+export class Lane {
   private readonly name: string;
   private readonly queue: Array<() => Promise<void>> = [];
   private draining = false;
@@ -39,8 +39,22 @@ class Lane {
   }
 }
 
-/** Incoming Discord chat turns — kept fast and strictly ordered per conversation. */
-export const interactiveLane = new Lane("interactive");
+/**
+ * Incoming Discord chat turns get one lane per conversation (Discord channel,
+ * thread, or the DMs): strictly ordered within a channel, but a slow reply in
+ * one channel never holds up another. node:sqlite calls are synchronous, so
+ * concurrent lanes can't interleave a half-finished DB write.
+ */
+const interactiveLanes = new Map<string, Lane>();
+
+export function interactiveLaneFor(conversationId: string): Lane {
+  let lane = interactiveLanes.get(conversationId);
+  if (!lane) {
+    lane = new Lane(`interactive:${conversationId}`);
+    interactiveLanes.set(conversationId, lane);
+  }
+  return lane;
+}
 
 /** Cron ticks, watchdog checks, future task-runner steps. */
 export const backgroundLane = new Lane("background");

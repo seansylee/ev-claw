@@ -11,7 +11,8 @@
 
 **Deviations from the plan below, discovered during implementation:**
 - `better-sqlite3` failed to compile against this machine's Node version (v26.8.1 — no prebuilt binary, native build breaks against its updated V8 API). Switched to Node's built-in `node:sqlite` module instead (zero native compilation). This only affects the DB layer (M2+); the schema design is unchanged.
-- Discord replies aren't DM-only as originally scoped — it also responds to `@mentions` in server text channels, per a later request. DMs still respond to everything; channel messages require an explicit mention so it doesn't reply to unrelated chatter.
+- Discord replies aren't DM-only as originally scoped. It answers every owner message in DMs **and in server channels, with no `@mention` needed** (optionally narrowed to an allowlist via `EV_CLAW_CHANNEL_IDS`; an `@mention` still works anywhere). Non-owner messages are still ignored.
+- **Per-channel conversations.** Each server channel and thread has its own history (`messages.conversation_id` = Discord channel id, added in migration `0002`). The channel's name and topic go into the prompt, with the topic treated as standing instructions for that channel. DMs are the "home" conversation (`conversation_id = 'dm'`), and they also include background turns (cron/watchdog/task_step, stored with `NULL`) because those are delivered by DM. Tasks stay global across channels. Chat has one serial lane per conversation, so a slow reply in one channel doesn't block another. Migrations now run every numbered `migrations/NNNN_*.sql` file once, in order, tracked in `schema_migrations`.
 - Watchdog alerting isn't "alert on every failure" as originally scoped — live testing surfaced that this spams the owner (48 duplicate DMs in ~95 minutes during one test). Fixed to alert only on a state transition (healthy→failing, failing→recovered); see `scheduler/watchdogAlert.ts`.
 - `schedule_type: 'cron'` isn't implemented yet — only `'interval'` jobs work for now (`scheduler/schedule.ts` throws a clear error for `'cron'`). Real cron-string parsing (e.g. via the `cron-parser` package) is deferred until an actual need for it shows up, per YAGNI; M3's watchdog/prompt use cases only needed interval scheduling.
 - No chat-driven way to create scheduled jobs yet (that's part of M4/M5's custom tools) — `scripts/add-job.ts` is a stopgap CLI for creating `scheduled_jobs` rows directly.
@@ -24,7 +25,7 @@ Sean wants a personal, always-on AI agent — the kind of thing he referred to a
 
 Confirmed requirements from Sean:
 - **Purpose**: combine personal assistant/chat, autonomous task/goal runner, scheduled automation, and monitoring/watchdog in one system.
-- **Interface**: Discord (DMs, plus @mentions in a shared channel), single-user (Sean only).
+- **Interface**: Discord (DMs, plus server channels with a separate conversation per channel, no @mention needed), single-user (Sean only).
 - **Deployment**: Mac background service, survives terminal close, restarts on crash/login.
 - **Runtime**: TypeScript/Node.js with `@anthropic-ai/claude-agent-sdk`.
 - **Memory**: SQLite (single local `.db` file, via `node:sqlite`) — conversation history, preferences, task state, monitoring history.
@@ -114,10 +115,10 @@ ev-claw/
       brain.ts                 # runTurn(): buildContext() + query() + persist
       contextBuilder.ts
     db/
-      client.ts, migrations/0001_init.sql
+      client.ts, migrations/{0001_init,0002_conversations}.sql
       repositories/{messages,scheduledJobs,jobRuns}.ts
     discord/
-      client.ts, handlers.ts    # owner-only auth, DM + @mention routing, routed through interactiveLane
+      client.ts, handlers.ts    # owner-only auth, DM + per-channel routing, one interactive lane per conversation
       notify.ts                 # notifyOwner() — proactive DMs from background jobs
     scheduler/
       queue.ts                  # two-lane FIFO worker (interactive / background)

@@ -1,5 +1,5 @@
 import { DatabaseSync } from "node:sqlite";
-import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { config } from "../config.js";
@@ -32,12 +32,38 @@ function runMigrations(database: DatabaseSync): void {
   // Migration files live next to this module in both dev (tsx runs src/ directly)
   // and prod (the build script copies *.sql into dist/db/migrations alongside
   // the compiled JS, since tsc doesn't copy non-TS assets on its own).
-  const migrationPath = resolve(moduleDir, "migrations/0001_init.sql");
-  if (!existsSync(migrationPath)) {
-    throw new Error(`Migration file not found: ${migrationPath}`);
+  const migrationsDir = resolve(moduleDir, "migrations");
+  if (!existsSync(migrationsDir)) {
+    throw new Error(`Migrations directory not found: ${migrationsDir}`);
   }
-  const sql = readFileSync(migrationPath, "utf-8");
-  database.exec(sql);
+
+  // Each NNNN_*.sql file runs once, in order, and is recorded in
+  // schema_migrations. 0001 predates this table, but it's fully idempotent
+  // (IF NOT EXISTS), so re-running it on an existing DB the first time is a no-op.
+  database.exec(
+    `CREATE TABLE IF NOT EXISTS schema_migrations (name TEXT PRIMARY KEY, applied_at INTEGER NOT NULL)`
+  );
+  const applied = new Set(
+    (database.prepare(`SELECT name FROM schema_migrations`).all() as Array<{ name: string }>).map((r) => r.name)
+  );
+
+  const files = readdirSync(migrationsDir)
+    .filter((f) => /^\d{4}_.*\.sql$/.test(f))
+    .sort();
+
+  for (const file of files) {
+    if (applied.has(file)) continue;
+    const sql = readFileSync(resolve(migrationsDir, file), "utf-8");
+    database.exec("BEGIN");
+    try {
+      database.exec(sql);
+      database.prepare(`INSERT INTO schema_migrations (name, applied_at) VALUES (?, ?)`).run(file, Date.now());
+      database.exec("COMMIT");
+    } catch (err) {
+      database.exec("ROLLBACK");
+      throw new Error(`Migration ${file} failed: ${(err as Error).message}`);
+    }
+  }
 }
 
 /** For tests: reset the singleton so a fresh getDb() call re-opens/re-migrates. */

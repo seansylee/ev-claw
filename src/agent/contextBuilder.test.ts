@@ -87,4 +87,43 @@ describe("buildContext", () => {
     const text = buildContext({ type: "chat", content: "hi" });
     expect(text).not.toContain("Active tasks");
   });
+
+  it("keeps each channel's history separate", async () => {
+    const { insertMessage } = await import("../db/repositories/messages.js");
+    const { buildContext } = await import("./contextBuilder.js");
+
+    insertMessage({ role: "user", content: "about recipes", triggerType: "chat", conversationId: "chan-cooking" });
+    insertMessage({ role: "user", content: "about code", triggerType: "chat", conversationId: "chan-code" });
+    insertMessage({ role: "user", content: "a private DM", triggerType: "chat", conversationId: "dm" });
+
+    const text = buildContext({
+      type: "chat",
+      content: "next?",
+      channel: { conversationId: "chan-cooking", name: "#cooking", topic: "Only vegetarian recipes" },
+    });
+
+    expect(text).toContain("about recipes");
+    expect(text).not.toContain("about code");
+    expect(text).not.toContain("a private DM");
+    expect(text).toContain("#cooking");
+    expect(text).toContain("Only vegetarian recipes");
+  });
+
+  it("DM context includes background turns (they're delivered by DM) but not server channels", async () => {
+    const { insertMessage } = await import("../db/repositories/messages.js");
+    const { buildContext } = await import("./contextBuilder.js");
+
+    insertMessage({ role: "assistant", content: "watchdog alert: site down", triggerType: "watchdog" });
+    insertMessage({ role: "user", content: "earlier DM", triggerType: "chat", conversationId: "dm" });
+    insertMessage({ role: "user", content: "channel chatter", triggerType: "chat", conversationId: "chan-x" });
+
+    const dm = buildContext({ type: "chat", content: "what happened?", channel: { conversationId: "dm" } });
+    expect(dm).toContain("watchdog alert: site down");
+    expect(dm).toContain("earlier DM");
+    expect(dm).not.toContain("channel chatter");
+    expect(dm).not.toContain("## Channel");
+
+    const channel = buildContext({ type: "chat", content: "hi", channel: { conversationId: "chan-x" } });
+    expect(channel).not.toContain("watchdog alert");
+  });
 });
