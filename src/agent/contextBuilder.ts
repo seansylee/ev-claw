@@ -1,5 +1,6 @@
 import { DM_CONVERSATION_ID, getRecentMessages, type TriggerType } from "../db/repositories/messages.js";
 import { listActiveTasks } from "../db/repositories/tasks.js";
+import { listNotes } from "../db/repositories/memoryNotes.js";
 
 const RECENT_MESSAGE_LIMIT = 25;
 
@@ -32,10 +33,15 @@ export interface Trigger {
 export function buildContext(trigger: Trigger): string {
   const recent = getRecentMessages(trigger.channel?.conversationId, RECENT_MESSAGE_LIMIT);
   const activeTasks = listActiveTasks();
+  const notes = listNotes(trigger.channel?.conversationId);
   const sections: string[] = [];
 
   const channelSection = describeChannel(trigger.channel);
   if (channelSection) sections.push(channelSection);
+
+  if (notes.length > 0) {
+    sections.push(`## Notes for this channel\n${notes.map((n) => `- ${n.content}`).join("\n")}`);
+  }
 
   if (recent.length > 0) {
     const lines = recent.map((m) => `[${m.role}] ${m.content}`);

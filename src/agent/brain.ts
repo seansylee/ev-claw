@@ -2,7 +2,7 @@ import { query } from "@anthropic-ai/claude-agent-sdk";
 import { config } from "../config.js";
 import { buildContext, type Trigger } from "./contextBuilder.js";
 import { insertMessage } from "../db/repositories/messages.js";
-import { evClawTools, EV_CLAW_TOOL_NAMES } from "./tools/index.js";
+import { createEvClawTools, EV_CLAW_TOOL_NAMES } from "./tools/index.js";
 
 const QUERY_TIMEOUT_MS = 60_000;
 
@@ -44,7 +44,9 @@ export async function runTurn(trigger: Trigger, opts: { discordMessageId?: strin
       options: {
         model: config.model,
         tools: [], // no built-in tools yet — see M1/M5 in PLAN.md
-        mcpServers: { "ev-claw": evClawTools },
+        // Built fresh per turn so save_note/list_notes are scoped to this
+        // conversation (channel or DM) via closure — see tools/memoryTools.ts.
+        mcpServers: { "ev-claw": createEvClawTools(trigger.channel?.conversationId) },
         allowedTools: EV_CLAW_TOOL_NAMES,
         maxTurns: 8, // allow a few tool-call round trips per user prompt
         abortController,

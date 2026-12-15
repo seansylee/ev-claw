@@ -11,6 +11,7 @@
 - `better-sqlite3` failed to compile against this machine's Node version (v26.8.1 — no prebuilt binary, native build breaks against its updated V8 API). Switched to Node's built-in `node:sqlite` module instead (zero native compilation). This only affects the DB layer; the schema design is unchanged.
 - Discord replies aren't DM-only as originally scoped. It answers every owner message in DMs **and in server channels, with no `@mention` needed** (optionally narrowed to an allowlist via `EV_CLAW_CHANNEL_IDS`; an `@mention` still works anywhere). Non-owner messages are still ignored.
 - **Per-channel conversations.** Each server channel and thread has its own history (`messages.conversation_id` = Discord channel id, added in migration `0002`). The channel's name and topic go into the prompt, with the topic treated as standing instructions for that channel. DMs are the "home" conversation (`conversation_id = 'dm'`), and they also include background turns (cron/watchdog/task_step, stored with `NULL`) because those are delivered by DM. Tasks stay global across channels. Chat has one serial lane per conversation, so a slow reply in one channel doesn't block another. Migrations now run every numbered `migrations/NNNN_*.sql` file once, in order, tracked in `schema_migrations`.
+- **Per-channel durable notes.** `memory_notes` (in the original schema but unwired) now has `save_note`/`list_notes` tools (migration `0003` adds `conversation_id`), scoped to the calling channel via closure — the model never specifies a channel id itself. `contextBuilder` surfaces a channel's notes every turn, so a fact saved once stays available long after it scrolls out of the ~25-turn recent-message window. Lets a channel build dedicated knowledge over time (e.g. a trading channel's watchlist/strategy, a code channel's conventions) — set the channel's Discord topic to tell the model what to track there.
 - Watchdog alerting isn't "alert on every failure" as originally scoped — live testing surfaced that this spams the owner (48 duplicate DMs in ~95 minutes during one test). Fixed to alert only on a state transition (healthy→failing, failing→recovered); see `scheduler/watchdogAlert.ts`.
 - `schedule_type: 'cron'` isn't implemented yet — only `'interval'` jobs work for now (`scheduler/schedule.ts` throws a clear error for `'cron'`). Real cron-string parsing (e.g. via the `cron-parser` package) is deferred until an actual need for it shows up, per YAGNI; the watchdog/prompt use cases built so far only needed interval scheduling.
 - No chat-driven way to create scheduled jobs yet — `scripts/add-job.ts` is a stopgap CLI for creating `scheduled_jobs` rows directly.
@@ -74,7 +75,7 @@ Discord layer (discord.js, DMs from OWNER_DISCORD_ID only)
 - `scheduled_jobs` — both cron and interval jobs, `job_type: watchdog|reminder|task_runner|custom_prompt` (a watchdog is just a job type, no separate table).
 - `job_runs` — execution history per job; doubles as monitoring/watchdog history (`status: success|failure|alert|skipped`).
 - `user_prefs` — simple KV.
-- `memory_notes` — free-form facts the agent chose to remember.
+- `memory_notes` — free-form facts the agent chose to remember, scoped per conversation (`conversation_id`, migration `0003`) so each channel builds its own durable knowledge.
 - `pending_confirmations` — persists in-flight `canUseTool` approvals to disk so a crash/restart mid-approval doesn't leave a dangling promise; on boot, expire stale pending rows.
 
 ## Memory → context feed
@@ -85,7 +86,7 @@ One `buildContext()` function runs before every `query()` call and assembles a f
 
 **Built-ins** (`options.tools`): `Read`/`Grep`/`Glob`/`WebSearch`/`WebFetch` auto-allow (read-only or no local side effects). `Write`/`Edit` auto-allow only inside a dedicated `~/ev-claw-workspace` scratch dir. `Bash` — small hardcoded read-only allowlist (`ls`, `cat`, `df`, `ps`, `date`, `whoami`) auto-runs; everything else requires confirmation. Add explicit `disallowedTools` hard-deny patterns for catastrophic commands (`rm -rf /*`, disk-erase commands) as a floor even a `canUseTool` bug can't bypass.
 
-**Custom tools** (one in-process MCP server via `createSdkMcpServer`): task CRUD, memory notes, preferences, job scheduling (create/list auto-allow; `cancel_job` requires confirmation since silently losing a watchdog is a real mistake), and `discord_notify` for proactive DMs from background jobs.
+**Custom tools** (one in-process MCP server via `createSdkMcpServer`, built fresh each turn — `agent/tools/index.ts`): task CRUD (global across channels), `save_note`/`list_notes` (scoped to the calling channel via closure, no channel id param needed — `agent/tools/memoryTools.ts`), and `discord_notify` for proactive DMs from background jobs. Preferences and job scheduling (create/list auto-allow; `cancel_job` requires confirmation since silently losing a watchdog is a real mistake) aren't wired up as tools yet.
 
 **`canUseTool` confirmation gate**: for anything not auto-safe, insert a `pending_confirmations` row, send Discord Approve/Deny buttons (`discord.js` `ButtonBuilder` + `createMessageComponentCollector` filtered to `OWNER_DISCORD_ID`), await resolution with a 10-minute timeout, **default-deny on timeout**. This default-deny-on-timeout plus disk-persisted pending state plus the hard `disallowedTools` floor is the core safety design for an unattended agent with real capability.
 
@@ -112,9 +113,13 @@ ev-claw/
     agent/
       brain.ts                 # runTurn(): buildContext() + query() + persist
       contextBuilder.ts
+      tools/
+        index.ts                # createEvClawTools(conversationId) — fresh MCP server per turn
+        taskTools.ts             # create_task/list_tasks/get_task/update_task_status (global)
+        memoryTools.ts           # save_note/list_notes (scoped to the calling channel)
     db/
-      client.ts, migrations/{0001_init,0002_conversations}.sql
-      repositories/{messages,scheduledJobs,jobRuns}.ts
+      client.ts, migrations/{0001_init,0002_conversations,0003_memory_notes_conversation}.sql
+      repositories/{messages,tasks,scheduledJobs,jobRuns,memoryNotes}.ts
     discord/
       client.ts, handlers.ts    # owner-only auth, DM + per-channel routing, one interactive lane per conversation
       notify.ts                 # notifyOwner() — proactive DMs from background jobs
@@ -127,7 +132,6 @@ ev-claw/
       runner.ts                  # dispatches a due job by job_type
     # not yet built:
     agent/permissions.ts       # canUseTool + auto-safe classification + hard deny rules
-    agent/tools/{index,taskTools,memoryTools,scheduleTools,notifyTools}.ts
     discord/confirm.ts
     taskRunner/runner.ts
   scripts/

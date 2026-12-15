@@ -19,6 +19,7 @@ describe("buildContext", () => {
     const { getDb } = await import("../db/client.js");
     getDb().exec("DELETE FROM messages");
     getDb().exec("DELETE FROM tasks");
+    getDb().exec("DELETE FROM memory_notes");
   });
 
   it("has no 'Recent conversation' section when history is empty", async () => {
@@ -125,5 +126,28 @@ describe("buildContext", () => {
 
     const channel = buildContext({ type: "chat", content: "hi", channel: { conversationId: "chan-x" } });
     expect(channel).not.toContain("watchdog alert");
+  });
+
+  it("includes an 'Notes for this channel' section, scoped per conversation", async () => {
+    const { insertNote } = await import("../db/repositories/memoryNotes.js");
+    const { buildContext } = await import("./contextBuilder.js");
+
+    insertNote({ content: "AAPL watchlist: buy under $180", conversationId: "chan-trading" });
+    insertNote({ content: "use 2-space indent", conversationId: "chan-code" });
+
+    const trading = buildContext({ type: "chat", content: "what's on the list?", channel: { conversationId: "chan-trading" } });
+    expect(trading).toContain("Notes for this channel");
+    expect(trading).toContain("AAPL watchlist");
+    expect(trading).not.toContain("2-space indent");
+
+    const code = buildContext({ type: "chat", content: "style?", channel: { conversationId: "chan-code" } });
+    expect(code).toContain("2-space indent");
+    expect(code).not.toContain("AAPL watchlist");
+  });
+
+  it("has no 'Notes for this channel' section when there are none", async () => {
+    const { buildContext } = await import("./contextBuilder.js");
+    const text = buildContext({ type: "chat", content: "hi", channel: { conversationId: "chan-empty" } });
+    expect(text).not.toContain("Notes for this channel");
   });
 });
