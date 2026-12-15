@@ -1,21 +1,19 @@
 # ev-claw — Personal Persistent AI Agent (Claude Agent SDK)
 
-## Status
+**Note:** this doc is being restructured — the milestone tracker that used to live here is gone. What follows is a description of what's actually built (architecture, schema, tools, deviations from the original design), not a forward-looking plan.
 
-- [x] **M1 — Basic Discord echo + single-turn SDK reply.** Done and verified live: bot connects, DMs work, and (extended slightly beyond the original M1 scope) `@mentions` in a shared server channel also work. Committed in `985a100`.
-- [x] **M2 — SQLite persistence + conversation memory.** Done and verified live: told the bot a fact, killed and restarted the process (fresh Node process, zero in-memory state), asked it to recall the fact — it answered correctly, sourced entirely from `contextBuilder()` reading SQLite. 3 unit tests cover `buildContext()` (empty history, chronological ordering, 25-turn cap).
-- [x] **M3 — Scheduler/cron + watchdog.** Done and verified live: a 1-minute interval watchdog job pointed at an unreachable URL fired, logged a `job_runs` failure row, and DMed a real LLM-composed alert. Found and fixed a real bug during live testing: the first version alerted on *every* failed tick (48 duplicate DMs over ~95 min in one test run) — fixed by only alerting on a state transition (healthy→failing, failing→recovered), verified by re-running 3 consecutive failures and confirming exactly one alert. 11 new unit tests (`computeNextRunAt`, the two-lane queue's serialization/error-isolation/independence, and the transition-alert decision logic in isolation, deliberately not mocking the live LLM/Discord calls per the plan's testing philosophy).
-- [~] **M4 — Autonomous task runner.** Code complete and running live (task CRUD tools wired into brain.ts via createSdkMcpServer, contextBuilder shows active tasks, a seeded `task_runner` scheduled job advances the backlog). Found and fixed a real bug during live testing: `runTurn()`'s `query()` call had no timeout, so a single hung call wedged its lane forever — a later test message queued right behind it got silently dropped with no error. Fixed with `abortController` + a 60s timeout in `brain.ts`, always persisting *some* reply so the lane keeps moving. **Not yet re-verified live after the fix** — still need to confirm `create_task`/`list_tasks`/`update_task_status` actually work end-to-end via a real chat message before fully closing this milestone. 5 new unit tests for the tasks repository, 2 more for contextBuilder's active-tasks section.
-- [ ] M5 — Safety/confirmation rails
-- [ ] M6 — launchd background service
+**Notes from the last implementation pass, not yet re-verified live:**
+- Autonomous task runner (task CRUD tools, contextBuilder active-tasks section, seeded `task_runner` scheduled job) is code-complete but `create_task`/`list_tasks`/`update_task_status` haven't been confirmed working end-to-end via a real chat message since a timeout bug fix (see below).
+- Safety/confirmation rails (gating risky built-in tools like Bash/Write/Edit behind a Discord approve/deny flow) haven't been started.
+- Packaging as a `launchd` background service (so it survives reboots without a terminal open) hasn't been started.
 
-**Deviations from the plan below, discovered during implementation:**
-- `better-sqlite3` failed to compile against this machine's Node version (v26.8.1 — no prebuilt binary, native build breaks against its updated V8 API). Switched to Node's built-in `node:sqlite` module instead (zero native compilation). This only affects the DB layer (M2+); the schema design is unchanged.
+**Deviations from the original design, discovered during implementation:**
+- `better-sqlite3` failed to compile against this machine's Node version (v26.8.1 — no prebuilt binary, native build breaks against its updated V8 API). Switched to Node's built-in `node:sqlite` module instead (zero native compilation). This only affects the DB layer; the schema design is unchanged.
 - Discord replies aren't DM-only as originally scoped. It answers every owner message in DMs **and in server channels, with no `@mention` needed** (optionally narrowed to an allowlist via `EV_CLAW_CHANNEL_IDS`; an `@mention` still works anywhere). Non-owner messages are still ignored.
 - **Per-channel conversations.** Each server channel and thread has its own history (`messages.conversation_id` = Discord channel id, added in migration `0002`). The channel's name and topic go into the prompt, with the topic treated as standing instructions for that channel. DMs are the "home" conversation (`conversation_id = 'dm'`), and they also include background turns (cron/watchdog/task_step, stored with `NULL`) because those are delivered by DM. Tasks stay global across channels. Chat has one serial lane per conversation, so a slow reply in one channel doesn't block another. Migrations now run every numbered `migrations/NNNN_*.sql` file once, in order, tracked in `schema_migrations`.
 - Watchdog alerting isn't "alert on every failure" as originally scoped — live testing surfaced that this spams the owner (48 duplicate DMs in ~95 minutes during one test). Fixed to alert only on a state transition (healthy→failing, failing→recovered); see `scheduler/watchdogAlert.ts`.
-- `schedule_type: 'cron'` isn't implemented yet — only `'interval'` jobs work for now (`scheduler/schedule.ts` throws a clear error for `'cron'`). Real cron-string parsing (e.g. via the `cron-parser` package) is deferred until an actual need for it shows up, per YAGNI; M3's watchdog/prompt use cases only needed interval scheduling.
-- No chat-driven way to create scheduled jobs yet (that's part of M4/M5's custom tools) — `scripts/add-job.ts` is a stopgap CLI for creating `scheduled_jobs` rows directly.
+- `schedule_type: 'cron'` isn't implemented yet — only `'interval'` jobs work for now (`scheduler/schedule.ts` throws a clear error for `'cron'`). Real cron-string parsing (e.g. via the `cron-parser` package) is deferred until an actual need for it shows up, per YAGNI; the watchdog/prompt use cases built so far only needed interval scheduling.
+- No chat-driven way to create scheduled jobs yet — `scripts/add-job.ts` is a stopgap CLI for creating `scheduled_jobs` rows directly.
 
 ---
 
@@ -42,8 +40,8 @@ Confirmed requirements from Sean:
 
 **To verify during implementation (not blocking, but check first):**
 1. ~~How `query()` picks up `ANTHROPIC_API_KEY`~~ — confirmed, see above.
-2. Whether the SDK needs a `claude` CLI binary on `$PATH` or is fully self-contained via `npm install` — matters because launchd's `$PATH` is minimal. (Docs say self-contained via a bundled per-platform binary; not yet re-verified under launchd specifically — do this in M6.)
-3. Exact `hooks` (`PreToolUse`) shape if adding a hard-deny floor alongside `canUseTool` — needed in M5.
+2. Whether the SDK needs a `claude` CLI binary on `$PATH` or is fully self-contained via `npm install` — matters because launchd's `$PATH` is minimal. (Docs say self-contained via a bundled per-platform binary; not yet re-verified under launchd specifically.)
+3. Exact `hooks` (`PreToolUse`) shape if adding a hard-deny floor alongside `canUseTool`.
 4. Pick an explicit `options.model` rather than relying on the default — done (`config.model`, defaults to `claude-sonnet-5`).
 
 ## Architecture
@@ -127,27 +125,20 @@ ev-claw/
       watchdog.ts                # pure watchdog checks (url_reachability)
       watchdogAlert.ts            # state-transition alert decision (no-spam logic)
       runner.ts                  # dispatches a due job by job_type
-    # not yet built (see Status above):
+    # not yet built:
     agent/permissions.ts       # canUseTool + auto-safe classification + hard deny rules
     agent/tools/{index,taskTools,memoryTools,scheduleTools,notifyTools}.ts
     discord/confirm.ts
     taskRunner/runner.ts
   scripts/
-    add-job.ts                  # stopgap CLI for creating scheduled_jobs rows (until M4/M5's schedule_job tool)
+    add-job.ts                  # stopgap CLI for creating scheduled_jobs rows (until a chat-driven schedule_job tool exists)
     launchd/com.seanlee.ev-claw.plist.example
   data/                          # sqlite file (gitignored)
 ```
 
-## Build order & verification
+## Testing approach
 
-1. **Basic Discord echo + single-turn SDK reply** (no tools, no DB). Verify: DM "hello" gets a coherent reply; non-owner messages are silently ignored; restart is clean. ✅ **Done.**
-2. **SQLite persistence + conversation memory**. Verify: restart mid-conversation, confirm it recalls prior turns from DB. Unit test `contextBuilder()` against seeded fake rows. ✅ **Done.**
-3. **Scheduler/cron + one real watchdog** (e.g. URL reachability). Verify: a 1-minute test job fires, logs a `job_runs` row, DMs on simulated failure. Unit test due-job calculation with fake timers. ✅ **Done** (see Status above for the alert-dedup fix found during verification).
-4. **Autonomous task runner** as its own scheduled job. Verify: add a task via chat, let the runner advance it, confirm status transitions; confirm the background lane prevents double-processing.
-5. **Safety/confirmation rails**. Verify: trigger an out-of-allowlist Bash command, see Approve/Deny buttons; test approve, deny, and timeout-auto-deny paths; kill the process mid-pending-confirmation and confirm it's marked `expired` on restart.
-6. **launchd background service**. Verify: reboot/re-login reconnects automatically; `kill -9` the process and confirm launchd relaunches within seconds; logs land correctly; `launchctl list` shows healthy status.
-
-Use Vitest for the DB repository layer and pure scheduler/permission logic — cheap and deterministic. Skip automating the live Discord/LLM integration; verify those manually per milestone, optionally with a thin smoke test that mocks `query()` to exercise queue/DB wiring without real API calls.
+Vitest for the DB repository layer and pure scheduler/permission logic — cheap and deterministic. The live Discord/LLM integration isn't automated; that gets verified manually (send a real message, check the DB, confirm the Discord reply), optionally with a thin smoke test that mocks `query()` to exercise queue/DB wiring without real API calls.
 
 ## Critical files
 
