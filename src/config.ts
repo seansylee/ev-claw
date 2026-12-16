@@ -47,4 +47,13 @@ export const config = {
    * OAuth on robinhood.com itself; see scripts/robinhood-oauth-login.ts.)
    */
   tradingChannelIds: list("EV_CLAW_TRADING_CHANNEL_IDS"),
+  /**
+   * Master kill switch for real order placement (mcp__robinhood__place_equity_order
+   * etc. — see integrations/robinhood/tools.ts). Defaults to false/disabled. This
+   * flag alone adds NO risk controls of its own (no stop-loss, no trade-count
+   * limit, no position limit) — it only decides whether the trade-placing tools
+   * exist at all for the model to call. Flip to true only once whatever is
+   * calling it enforces those limits itself.
+   */
+  autoTradingEnabled: process.env.EV_CLAW_AUTO_TRADING_ENABLED === "true",
 };

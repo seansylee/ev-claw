@@ -1,6 +1,7 @@
-import { createSdkMcpServer } from "@anthropic-ai/claude-agent-sdk";
+import { createSdkMcpServer, type SdkMcpToolDefinition } from "@anthropic-ai/claude-agent-sdk";
 import { createTaskTool, getTaskTool, listTasksTool, updateTaskStatusTool } from "./taskTools.js";
 import { createMemoryTools } from "./memoryTools.js";
+import { placeGuardedEquityOrderTool } from "./robinhoodTradingTools.js";
 
 /**
  * Whether conversationId should attempt connecting the Robinhood MCP server,
@@ -22,20 +23,35 @@ export function isTradingChannel(conversationId: string | undefined, allowlist: 
  * Deviations), so they're created once and reused. All low-risk (local
  * SQLite mutations, no external side effects), hence auto-allowed.
  *
- * Robinhood is NOT one of these tools — it's a real remote MCP server
- * (agent.robinhood.com), wired in separately by brain.ts via
- * integrations/robinhood/tools.ts, not a local SDK tool definition.
+ * Robinhood's research tools are NOT here — they're a real remote MCP
+ * server (agent.robinhood.com), wired in separately by brain.ts via
+ * integrations/robinhood/tools.ts. place_guarded_equity_order IS a local
+ * tool (only included when includeGuardedTrading is true) specifically so
+ * the -$300 daily-loss check in robinhoodTradingTools.ts can run in plain
+ * server-side code before a real order is ever placed — Robinhood's raw
+ * place_equity_order is never exposed to the model at all, anywhere.
  */
-export function createEvClawTools(conversationId: string | undefined, conversationName: string | undefined) {
+export function createEvClawTools(
+  conversationId: string | undefined,
+  conversationName: string | undefined,
+  opts: { includeGuardedTrading: boolean } = { includeGuardedTrading: false }
+) {
   const { saveNoteTool, listNotesTool } = createMemoryTools(conversationId, conversationName);
-  return createSdkMcpServer({
-    name: "ev-claw",
-    version: "0.1.0",
-    tools: [createTaskTool, listTasksTool, getTaskTool, updateTaskStatusTool, saveNoteTool, listNotesTool],
-  });
+  const tools: SdkMcpToolDefinition<any>[] = [
+    createTaskTool,
+    listTasksTool,
+    getTaskTool,
+    updateTaskStatusTool,
+    saveNoteTool,
+    listNotesTool,
+  ];
+  if (opts.includeGuardedTrading) {
+    tools.push(placeGuardedEquityOrderTool);
+  }
+  return createSdkMcpServer({ name: "ev-claw", version: "0.1.0", tools });
 }
 
-/** Full tool names as the model sees them: `mcp__ev-claw__<tool>`. */
+/** Tool names always available, regardless of channel. */
 export const EV_CLAW_TOOL_NAMES = [
   "mcp__ev-claw__create_task",
   "mcp__ev-claw__list_tasks",
@@ -44,3 +60,6 @@ export const EV_CLAW_TOOL_NAMES = [
   "mcp__ev-claw__save_note",
   "mcp__ev-claw__list_notes",
 ];
+
+/** Only ever passed into allowedTools when includeGuardedTrading was true for createEvClawTools() this turn. */
+export const EV_CLAW_GUARDED_TRADING_TOOL_NAMES = ["mcp__ev-claw__place_guarded_equity_order"];

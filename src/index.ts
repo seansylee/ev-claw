@@ -7,6 +7,7 @@ import { registerNotifyClient } from "./discord/notify.js";
 import { startCronLoop } from "./scheduler/cron.js";
 
 const TASK_RUNNER_INTERVAL_MS = 10 * 60 * 1000; // 10 minutes
+const TRADING_SCAN_INTERVAL_MS = 60 * 1000; // 1 minute — matches the playbook's 1-min candle granularity
 
 async function main() {
   console.log("[ev-claw] booting (M4: autonomous task runner)...");
@@ -29,16 +30,30 @@ async function main() {
   console.log("[scheduler] cron loop started");
 }
 
-/** Idempotent: only creates the default task_runner job if one doesn't already exist. */
+/** Idempotent: only creates each default job once, the first boot it's relevant. */
 function seedDefaultJobs(): void {
-  if (jobExistsWithType("task_runner")) return;
-  createJob({
-    name: "task-runner",
-    scheduleType: "interval",
-    scheduleExpr: String(TASK_RUNNER_INTERVAL_MS),
-    jobType: "task_runner",
-  });
-  console.log(`[scheduler] seeded default task_runner job (every ${TASK_RUNNER_INTERVAL_MS / 60_000}m)`);
+  if (!jobExistsWithType("task_runner")) {
+    createJob({
+      name: "task-runner",
+      scheduleType: "interval",
+      scheduleExpr: String(TASK_RUNNER_INTERVAL_MS),
+      jobType: "task_runner",
+    });
+    console.log(`[scheduler] seeded default task_runner job (every ${TASK_RUNNER_INTERVAL_MS / 60_000}m)`);
+  }
+
+  // Seeded whenever a trading channel is configured — the job itself is a
+  // no-op (status: skipped) unless config.autoTradingEnabled is also true,
+  // so this alone does not enable any real trading.
+  if (config.tradingChannelIds.length > 0 && !jobExistsWithType("trading_scan")) {
+    createJob({
+      name: "mttp-trading-scan",
+      scheduleType: "interval",
+      scheduleExpr: String(TRADING_SCAN_INTERVAL_MS),
+      jobType: "trading_scan",
+    });
+    console.log(`[scheduler] seeded default trading_scan job (every ${TRADING_SCAN_INTERVAL_MS / 1000}s)`);
+  }
 }
 
 main().catch((err) => {

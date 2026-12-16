@@ -1,6 +1,8 @@
 import { hasRobinhoodSession, getValidAccessToken } from "./session.js";
+import { config } from "../../config.js";
+import { ROBINHOOD_MCP_URL } from "./mcpClient.js";
 
-export const ROBINHOOD_MCP_URL = "https://agent.robinhood.com/mcp/trading";
+export { ROBINHOOD_MCP_URL };
 
 /**
  * Explicit allowlist of read-only Robinhood MCP tool names ev-claw is
@@ -94,6 +96,40 @@ export const ROBINHOOD_READONLY_TOOL_NAMES: string[] = [
   "mcp__robinhood__run_scan",
   "mcp__robinhood__search",
 ];
+
+/**
+ * Order-management tools reachable only when config.autoTradingEnabled is
+ * true (EV_CLAW_AUTO_TRADING_ENABLED, default false). Deliberately does
+ * NOT include place_equity_order — that tool is never exposed to the model
+ * directly, anywhere, by anything, full stop. Placing a real order only
+ * ever happens through agent/tools/robinhoodTradingTools.ts's
+ * place_guarded_equity_order (a local ev-claw tool, not this remote one),
+ * which runs the -$300 daily-loss check (integrations/robinhood/
+ * tradingGuard.ts) in plain code before calling Robinhood's real
+ * place_equity_order itself. cancel_equity_order stays ungated by that
+ * check on purpose: cancelling is how you stop/reduce risk, not how you
+ * take more of it, so it shouldn't be blocked by a loss limit that exists
+ * specifically to stop new risk-taking.
+ *
+ * There is still no canUseTool/Discord-approval gate in ev-claw for any of
+ * this — once config.autoTradingEnabled is true, place_guarded_equity_order
+ * executes immediately once its one check passes, with no human
+ * confirmation, by Sean's explicit, repeated, informed choice (see PLAN.md
+ * Deviations) — not an oversight.
+ */
+export const ROBINHOOD_TRADING_TOOL_NAMES: string[] = ["mcp__robinhood__cancel_equity_order"];
+
+/**
+ * The full Robinhood allowedTools list for the current config: always the
+ * read-only tools (once non-empty — see above), plus the trading tools only
+ * when the master switch is on. This is the one place that decision is
+ * made — brain.ts should always go through this function, never reference
+ * ROBINHOOD_TRADING_TOOL_NAMES directly.
+ */
+export function getRobinhoodAllowedToolNames(): string[] {
+  if (!config.autoTradingEnabled) return ROBINHOOD_READONLY_TOOL_NAMES;
+  return [...ROBINHOOD_READONLY_TOOL_NAMES, ...ROBINHOOD_TRADING_TOOL_NAMES];
+}
 
 export interface McpHttpServerConfig {
   type: "http";

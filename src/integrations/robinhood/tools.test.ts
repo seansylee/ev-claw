@@ -74,3 +74,17 @@ describe("getRobinhoodMcpServerConfig", () => {
     expect(config?.headers.Authorization).toBe("Bearer real-token");
   });
 });
+
+describe("getRobinhoodAllowedToolNames (EV_CLAW_AUTO_TRADING_ENABLED unset/false, this file's default)", () => {
+  it("returns only the read-only tools — never a trading tool — while the master switch is off", async () => {
+    const { getRobinhoodAllowedToolNames, ROBINHOOD_READONLY_TOOL_NAMES, ROBINHOOD_TRADING_TOOL_NAMES } =
+      await import("./tools.js");
+
+    const allowed = getRobinhoodAllowedToolNames();
+
+    expect(allowed).toEqual(ROBINHOOD_READONLY_TOOL_NAMES);
+    for (const tradingTool of ROBINHOOD_TRADING_TOOL_NAMES) {
+      expect(allowed).not.toContain(tradingTool);
+    }
+  });
+});

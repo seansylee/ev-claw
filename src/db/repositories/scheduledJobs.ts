@@ -1,7 +1,7 @@
 import { getDb } from "../client.js";
 
 export type ScheduleType = "cron" | "interval";
-export type JobType = "watchdog" | "reminder" | "task_runner" | "custom_prompt";
+export type JobType = "watchdog" | "reminder" | "task_runner" | "custom_prompt" | "trading_scan";
 
 export interface ScheduledJobRow {
   id: number;

@@ -5,6 +5,7 @@ import type { ScheduledJobRow } from "../db/repositories/scheduledJobs.js";
 import { getNextActionableTask, getTask } from "../db/repositories/tasks.js";
 import { runWatchdogCheck } from "./watchdog.js";
 import { classifyWatchdogTransition } from "./watchdogAlert.js";
+import { runTradingScan } from "./tradingScanJob.js";
 
 /** Runs one due job to completion and records its outcome in job_runs. */
 export async function runDueJob(job: ScheduledJobRow): Promise<void> {
@@ -78,6 +79,9 @@ async function dispatch(job: ScheduledJobRow): Promise<{ status: JobRunStatus; s
         summary: `Reviewed task #${task.id} (${statusBefore} -> ${after?.status ?? "unknown"})`,
       };
     }
+
+    case "trading_scan":
+      return runTradingScan();
 
     default:
       // job_type comes from the DB at runtime, so guard against unexpected
