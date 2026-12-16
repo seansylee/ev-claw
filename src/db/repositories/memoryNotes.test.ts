@@ -54,3 +54,35 @@ describe("memoryNotes repository", () => {
     expect(listNotes("never-used-channel")).toEqual([]);
   });
 });
+
+describe("listNotesAcrossChannels", () => {
+  beforeEach(async () => {
+    const { getDb } = await import("../client.js");
+    getDb().exec("DELETE FROM memory_notes");
+  });
+
+  it("includes every server channel except the excluded one, and never DMs", async () => {
+    const { insertNote, listNotesAcrossChannels } = await import("./memoryNotes.js");
+
+    insertNote({ content: "AAPL watchlist", conversationId: "chan-trading", conversationName: "#trading" });
+    insertNote({ content: "2-space indent", conversationId: "chan-code", conversationName: "#code" });
+    insertNote({ content: "general note", conversationId: "chan-general" });
+    insertNote({ content: "a dm note" });
+
+    const contents = listNotesAcrossChannels("chan-general").map((n) => n.content);
+
+    expect(contents).toContain("AAPL watchlist");
+    expect(contents).toContain("2-space indent");
+    expect(contents).not.toContain("general note");
+    expect(contents).not.toContain("a dm note");
+  });
+
+  it("carries the conversation_name through for labeling", async () => {
+    const { insertNote, listNotesAcrossChannels } = await import("./memoryNotes.js");
+
+    insertNote({ content: "hi", conversationId: "chan-trading", conversationName: "#trading" });
+
+    const rows = listNotesAcrossChannels("chan-general");
+    expect(rows[0].conversation_name).toBe("#trading");
+  });
+});

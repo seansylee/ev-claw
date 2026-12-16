@@ -2,7 +2,7 @@ import { query } from "@anthropic-ai/claude-agent-sdk";
 import { config } from "../config.js";
 import { buildContext, type Trigger } from "./contextBuilder.js";
 import { insertMessage } from "../db/repositories/messages.js";
-import { createEvClawTools, EV_CLAW_TOOL_NAMES } from "./tools/index.js";
+import { createEvClawTools, evClawToolNames, isTradingChannel } from "./tools/index.js";
 
 const QUERY_TIMEOUT_MS = 60_000;
 
@@ -31,11 +31,16 @@ export async function runTurn(trigger: Trigger, opts: { discordMessageId?: strin
     triggerType: trigger.type,
     discordMessageId: opts.discordMessageId,
     conversationId: trigger.channel?.conversationId,
+    conversationName: trigger.channel?.name,
   });
 
   const prompt = buildContext(trigger);
   const abortController = new AbortController();
   const timer = setTimeout(() => abortController.abort(), QUERY_TIMEOUT_MS);
+
+  // Robinhood's (read-only) tools are only ever available in explicitly
+  // allowlisted channels — see config.tradingChannelIds and PLAN.md.
+  const includeRobinhood = isTradingChannel(trigger.channel?.conversationId, config.tradingChannelIds);
 
   let finalText = "";
   try {
@@ -46,8 +51,12 @@ export async function runTurn(trigger: Trigger, opts: { discordMessageId?: strin
         tools: [], // no built-in tools yet — see M1/M5 in PLAN.md
         // Built fresh per turn so save_note/list_notes are scoped to this
         // conversation (channel or DM) via closure — see tools/memoryTools.ts.
-        mcpServers: { "ev-claw": createEvClawTools(trigger.channel?.conversationId) },
-        allowedTools: EV_CLAW_TOOL_NAMES,
+        mcpServers: {
+          "ev-claw": createEvClawTools(trigger.channel?.conversationId, trigger.channel?.name, {
+            includeRobinhood,
+          }),
+        },
+        allowedTools: evClawToolNames({ includeRobinhood }),
         maxTurns: 8, // allow a few tool-call round trips per user prompt
         abortController,
       },
@@ -77,6 +86,7 @@ export async function runTurn(trigger: Trigger, opts: { discordMessageId?: strin
     content: reply,
     triggerType: trigger.type,
     conversationId: trigger.channel?.conversationId,
+    conversationName: trigger.channel?.name,
   });
 
   return reply;

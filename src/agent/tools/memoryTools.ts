@@ -16,13 +16,13 @@ function text(value: string) {
  * Discord topic to tell the model what kind of knowledge to track there —
  * contextBuilder.ts surfaces the topic as standing instructions.
  */
-export function createMemoryTools(conversationId: string | undefined) {
+export function createMemoryTools(conversationId: string | undefined, conversationName: string | undefined) {
   const saveNoteTool = tool(
     "save_note",
     "Save an important fact, decision, preference, or piece of context to this channel's long-term notes, so it isn't lost once it scrolls out of the recent-message window. Use for things worth remembering long after this conversation turn — not for routine chat.",
     { content: z.string().describe("The fact or note to remember, written so it stands alone without the surrounding conversation") },
     async (args) => {
-      insertNote({ content: args.content, conversationId });
+      insertNote({ content: args.content, conversationId, conversationName });
       return text(`Saved note: ${args.content}`);
     }
   );

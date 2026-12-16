@@ -15,6 +15,8 @@ export interface MessageRow {
   discord_message_id: string | null;
   /** Discord channel id, DM_CONVERSATION_ID, or null for background turns (and pre-channel history). */
   conversation_id: string | null;
+  /** Human-readable channel name (e.g. "#trading"), or null for DMs/pre-migration rows. */
+  conversation_name: string | null;
 }
 
 export function insertMessage(params: {
@@ -23,11 +25,12 @@ export function insertMessage(params: {
   triggerType: TriggerType;
   discordMessageId?: string;
   conversationId?: string;
+  conversationName?: string;
 }): void {
   getDb()
     .prepare(
-      `INSERT INTO messages (ts, role, content, trigger_type, discord_message_id, conversation_id)
-       VALUES (?, ?, ?, ?, ?, ?)`
+      `INSERT INTO messages (ts, role, content, trigger_type, discord_message_id, conversation_id, conversation_name)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`
     )
     .run(
       Date.now(),
@@ -35,7 +38,8 @@ export function insertMessage(params: {
       params.content,
       params.triggerType,
       params.discordMessageId ?? null,
-      params.conversationId ?? null
+      params.conversationId ?? null,
+      params.conversationName ?? null
     );
 }
 
@@ -61,5 +65,22 @@ export function getRecentMessages(conversationId: string | undefined, limit = 25
           .prepare(`SELECT * FROM messages WHERE conversation_id = ? ORDER BY ts DESC, id DESC LIMIT ?`)
           .all(conversationId, limit)
   ) as unknown as MessageRow[];
+  return rows.reverse();
+}
+
+/**
+ * Most recent messages across every server channel (never DMs), excluding
+ * one conversation (the caller's own — it already has its own "Recent
+ * conversation" section). Powers an "overview" channel's cross-channel
+ * recap — see contextBuilder.ts and config.overviewChannelIds.
+ */
+export function getRecentMessagesAcrossChannels(excludeConversationId: string, limit = 40): MessageRow[] {
+  const rows = getDb()
+    .prepare(
+      `SELECT * FROM messages
+       WHERE conversation_id IS NOT NULL AND conversation_id != ? AND conversation_id != ?
+       ORDER BY ts DESC, id DESC LIMIT ?`
+    )
+    .all(DM_CONVERSATION_ID, excludeConversationId, limit) as unknown as MessageRow[];
   return rows.reverse();
 }

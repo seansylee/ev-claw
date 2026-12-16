@@ -29,4 +29,22 @@ export const config = {
    * inherit from their parent channel. An @mention works in any channel.
    */
   freeChatChannelIds: list("EV_CLAW_CHANNEL_IDS"),
+  /**
+   * Channels that get a cross-channel recap (recent messages + notes from
+   * every other server channel) added to their context, on top of their own
+   * normal history — e.g. a "general" channel meant for "what's been going
+   * on everywhere" questions. Empty (the default) means no channel gets this.
+   */
+  overviewChannelIds: list("EV_CLAW_OVERVIEW_CHANNEL_IDS"),
+  /**
+   * Robinhood login (unofficial/reverse-engineered API — see
+   * integrations/robinhood/client.ts). Optional: only needed if a trading
+   * channel is configured below. Unlike the other channel lists, an EMPTY
+   * tradingChannelIds means Robinhood tools are available NOWHERE — this
+   * touches a real brokerage account, so it requires an explicit opt-in
+   * allowlist rather than defaulting open.
+   */
+  robinhoodUsername: process.env.ROBINHOOD_USERNAME,
+  robinhoodPassword: process.env.ROBINHOOD_PASSWORD,
+  tradingChannelIds: list("EV_CLAW_TRADING_CHANNEL_IDS"),
 };
