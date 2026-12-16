@@ -44,8 +44,9 @@ export async function runTurn(trigger: Trigger, opts: { discordMessageId?: strin
   // and even then getRobinhoodMcpServerConfig() itself stays a no-op until
   // ROBINHOOD_READONLY_TOOL_NAMES is deliberately populated — see
   // integrations/robinhood/tools.ts and PLAN.md.
+  const isTrading = isTradingChannel(trigger.channel?.conversationId, config.tradingChannelIds);
   let robinhoodMcp;
-  if (isTradingChannel(trigger.channel?.conversationId, config.tradingChannelIds)) {
+  if (isTrading) {
     try {
       robinhoodMcp = await getRobinhoodMcpServerConfig();
     } catch (err) {
@@ -58,7 +59,9 @@ export async function runTurn(trigger: Trigger, opts: { discordMessageId?: strin
     for await (const message of query({
       prompt,
       options: {
-        model: config.model,
+        // Trading-channel turns can use a stronger model (EV_CLAW_TRADING_MODEL)
+        // without raising the cost of every background tick elsewhere.
+        model: (isTrading && config.tradingModel) || config.model,
         tools: [], // no built-in tools yet — see M1/M5 in PLAN.md
         // Built fresh per turn so save_note/list_notes are scoped to this
         // conversation (channel or DM) via closure — see tools/memoryTools.ts.

@@ -23,6 +23,8 @@ export const config = {
   dbPath: process.env.DB_PATH ?? "./data/ev-claw.db",
   workspaceDir: process.env.EV_CLAW_WORKSPACE_DIR ?? "~/ev-claw-workspace",
   model: process.env.EV_CLAW_MODEL ?? "claude-sonnet-5",
+  /** Model override for trading-channel turns specifically; falls back to `model` above if unset. */
+  tradingModel: process.env.EV_CLAW_TRADING_MODEL,
   /**
    * Server channels where ev-claw answers every owner message without an
    * @mention. Empty (the default) means every channel it can see. Threads
