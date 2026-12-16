@@ -2,7 +2,8 @@ import { query } from "@anthropic-ai/claude-agent-sdk";
 import { config } from "../config.js";
 import { buildContext, type Trigger } from "./contextBuilder.js";
 import { insertMessage } from "../db/repositories/messages.js";
-import { createEvClawTools, evClawToolNames, isTradingChannel } from "./tools/index.js";
+import { createEvClawTools, EV_CLAW_TOOL_NAMES, isTradingChannel } from "./tools/index.js";
+import { getRobinhoodMcpServerConfig, ROBINHOOD_READONLY_TOOL_NAMES } from "../integrations/robinhood/tools.js";
 
 const QUERY_TIMEOUT_MS = 60_000;
 
@@ -38,9 +39,19 @@ export async function runTurn(trigger: Trigger, opts: { discordMessageId?: strin
   const abortController = new AbortController();
   const timer = setTimeout(() => abortController.abort(), QUERY_TIMEOUT_MS);
 
-  // Robinhood's (read-only) tools are only ever available in explicitly
-  // allowlisted channels — see config.tradingChannelIds and PLAN.md.
-  const includeRobinhood = isTradingChannel(trigger.channel?.conversationId, config.tradingChannelIds);
+  // Robinhood's official Trading MCP (agent.robinhood.com) is only ever
+  // *attempted* in explicitly allowlisted channels (config.tradingChannelIds),
+  // and even then getRobinhoodMcpServerConfig() itself stays a no-op until
+  // ROBINHOOD_READONLY_TOOL_NAMES is deliberately populated — see
+  // integrations/robinhood/tools.ts and PLAN.md.
+  let robinhoodMcp;
+  if (isTradingChannel(trigger.channel?.conversationId, config.tradingChannelIds)) {
+    try {
+      robinhoodMcp = await getRobinhoodMcpServerConfig();
+    } catch (err) {
+      console.error("[brain] Robinhood MCP connection failed for this turn:", err);
+    }
+  }
 
   let finalText = "";
   try {
@@ -52,11 +63,10 @@ export async function runTurn(trigger: Trigger, opts: { discordMessageId?: strin
         // Built fresh per turn so save_note/list_notes are scoped to this
         // conversation (channel or DM) via closure — see tools/memoryTools.ts.
         mcpServers: {
-          "ev-claw": createEvClawTools(trigger.channel?.conversationId, trigger.channel?.name, {
-            includeRobinhood,
-          }),
+          "ev-claw": createEvClawTools(trigger.channel?.conversationId, trigger.channel?.name),
+          ...(robinhoodMcp ? { robinhood: robinhoodMcp } : {}),
         },
-        allowedTools: evClawToolNames({ includeRobinhood }),
+        allowedTools: [...EV_CLAW_TOOL_NAMES, ...(robinhoodMcp ? ROBINHOOD_READONLY_TOOL_NAMES : [])],
         maxTurns: 8, // allow a few tool-call round trips per user prompt
         abortController,
       },

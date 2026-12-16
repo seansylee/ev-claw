@@ -37,14 +37,12 @@ export const config = {
    */
   overviewChannelIds: list("EV_CLAW_OVERVIEW_CHANNEL_IDS"),
   /**
-   * Robinhood login (unofficial/reverse-engineered API — see
-   * integrations/robinhood/client.ts). Optional: only needed if a trading
-   * channel is configured below. Unlike the other channel lists, an EMPTY
-   * tradingChannelIds means Robinhood tools are available NOWHERE — this
-   * touches a real brokerage account, so it requires an explicit opt-in
-   * allowlist rather than defaulting open.
+   * Channels that may connect to Robinhood's official Trading MCP (OAuth —
+   * see integrations/robinhood/). Unlike the other channel lists, an EMPTY
+   * tradingChannelIds means it's available NOWHERE — this touches a real
+   * brokerage account, so it requires an explicit opt-in allowlist rather
+   * than defaulting open. (No username/password here — login happens via
+   * OAuth on robinhood.com itself; see scripts/robinhood-oauth-login.ts.)
    */
-  robinhoodUsername: process.env.ROBINHOOD_USERNAME,
-  robinhoodPassword: process.env.ROBINHOOD_PASSWORD,
   tradingChannelIds: list("EV_CLAW_TRADING_CHANNEL_IDS"),
 };

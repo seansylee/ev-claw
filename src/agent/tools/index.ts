@@ -1,14 +1,15 @@
-import { createSdkMcpServer, type SdkMcpToolDefinition } from "@anthropic-ai/claude-agent-sdk";
+import { createSdkMcpServer } from "@anthropic-ai/claude-agent-sdk";
 import { createTaskTool, getTaskTool, listTasksTool, updateTaskStatusTool } from "./taskTools.js";
 import { createMemoryTools } from "./memoryTools.js";
-import { getPortfolioTool, getPositionsTool, getQuoteTool, getWatchlistTool } from "./robinhoodTools.js";
 
 /**
- * Whether conversationId should get the Robinhood tools, given the explicit
- * allowlist in config.tradingChannelIds. A plain function (not inlined)
- * because this is the one gating decision in the whole tool set worth
- * testing directly — it's the only thing standing between "trading"-only
- * data and every other channel.
+ * Whether conversationId should attempt connecting the Robinhood MCP server,
+ * given the explicit allowlist in config.tradingChannelIds. A plain function
+ * (not inlined) because this is the one gating decision worth testing
+ * directly — it's the only thing standing between real financial account
+ * data/capability and every other channel. See
+ * integrations/robinhood/tools.ts for the second gate (the read-only tool
+ * allowlist) applied on top of this one in brain.ts.
  */
 export function isTradingChannel(conversationId: string | undefined, allowlist: string[]): boolean {
   return conversationId !== undefined && allowlist.includes(conversationId);
@@ -18,35 +19,24 @@ export function isTradingChannel(conversationId: string | undefined, allowlist: 
  * One in-process MCP server per turn, built fresh so the memory tools can be
  * scoped (via closure) to the conversation the turn is happening in — see
  * memoryTools.ts. Task tools stay global across channels (see PLAN.md
- * Deviations), so they're created once and reused.
+ * Deviations), so they're created once and reused. All low-risk (local
+ * SQLite mutations, no external side effects), hence auto-allowed.
  *
- * Task/memory tools are low-risk (local SQLite mutations, no external side
- * effects) and auto-allowed. Robinhood's tools are read-only (no order
- * placement — see robinhoodTools.ts) but surface real financial data, so
- * they're only included at all when `includeRobinhood` is true — the caller
- * (brain.ts) decides that from isTradingChannel() above.
+ * Robinhood is NOT one of these tools — it's a real remote MCP server
+ * (agent.robinhood.com), wired in separately by brain.ts via
+ * integrations/robinhood/tools.ts, not a local SDK tool definition.
  */
-export function createEvClawTools(
-  conversationId: string | undefined,
-  conversationName: string | undefined,
-  opts: { includeRobinhood: boolean }
-) {
+export function createEvClawTools(conversationId: string | undefined, conversationName: string | undefined) {
   const { saveNoteTool, listNotesTool } = createMemoryTools(conversationId, conversationName);
-  const tools: SdkMcpToolDefinition<any>[] = [
-    createTaskTool,
-    listTasksTool,
-    getTaskTool,
-    updateTaskStatusTool,
-    saveNoteTool,
-    listNotesTool,
-  ];
-  if (opts.includeRobinhood) {
-    tools.push(getPortfolioTool, getPositionsTool, getWatchlistTool, getQuoteTool);
-  }
-  return createSdkMcpServer({ name: "ev-claw", version: "0.1.0", tools });
+  return createSdkMcpServer({
+    name: "ev-claw",
+    version: "0.1.0",
+    tools: [createTaskTool, listTasksTool, getTaskTool, updateTaskStatusTool, saveNoteTool, listNotesTool],
+  });
 }
 
-const BASE_TOOL_NAMES = [
+/** Full tool names as the model sees them: `mcp__ev-claw__<tool>`. */
+export const EV_CLAW_TOOL_NAMES = [
   "mcp__ev-claw__create_task",
   "mcp__ev-claw__list_tasks",
   "mcp__ev-claw__get_task",
@@ -54,15 +44,3 @@ const BASE_TOOL_NAMES = [
   "mcp__ev-claw__save_note",
   "mcp__ev-claw__list_notes",
 ];
-
-const ROBINHOOD_TOOL_NAMES = [
-  "mcp__ev-claw__get_portfolio",
-  "mcp__ev-claw__get_positions",
-  "mcp__ev-claw__get_watchlist",
-  "mcp__ev-claw__get_quote",
-];
-
-/** Tool names to pass as `allowedTools`, matching exactly what createEvClawTools registered. */
-export function evClawToolNames(opts: { includeRobinhood: boolean }): string[] {
-  return opts.includeRobinhood ? [...BASE_TOOL_NAMES, ...ROBINHOOD_TOOL_NAMES] : BASE_TOOL_NAMES;
-}
