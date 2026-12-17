@@ -54,6 +54,13 @@ function runMigrations(database: DatabaseSync): void {
   for (const file of files) {
     if (applied.has(file)) continue;
     const sql = readFileSync(resolve(migrationsDir, file), "utf-8");
+    // foreign_keys can only be toggled outside a transaction (SQLite is a
+    // no-op otherwise) — some migrations rebuild a table that's the target
+    // of another table's FK (SQLite can't ALTER a CHECK constraint
+    // directly), which fails with existing rows unless enforcement is
+    // off for that rebuild. Safe to do around every migration, not just
+    // ones that need it.
+    database.exec("PRAGMA foreign_keys = OFF;");
     database.exec("BEGIN");
     try {
       database.exec(sql);
@@ -61,8 +68,10 @@ function runMigrations(database: DatabaseSync): void {
       database.exec("COMMIT");
     } catch (err) {
       database.exec("ROLLBACK");
+      database.exec("PRAGMA foreign_keys = ON;");
       throw new Error(`Migration ${file} failed: ${(err as Error).message}`);
     }
+    database.exec("PRAGMA foreign_keys = ON;");
   }
 }
 

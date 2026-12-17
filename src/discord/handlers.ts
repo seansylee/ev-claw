@@ -20,6 +20,24 @@ export function registerHandlers(client: Client): void {
   client.on("error", (err) => {
     console.error("[discord] client error:", err);
   });
+
+  // The gateway connection can drop silently (network blip, Discord-side
+  // reset); discord.js auto-reconnects, but without logging these events
+  // there's no way to tell a silent drop/reconnect from "nothing happened" —
+  // found live: a message sent during an undetected drop never reached
+  // messageCreate at all, with nothing in the logs to explain why.
+  client.on("shardDisconnect", (event, shardId) => {
+    console.warn(`[discord] shard ${shardId} disconnected (code ${event.code})`);
+  });
+  client.on("shardReconnecting", (shardId) => {
+    console.warn(`[discord] shard ${shardId} reconnecting...`);
+  });
+  client.on("shardResume", (shardId, replayedEvents) => {
+    console.log(`[discord] shard ${shardId} resumed (${replayedEvents} events replayed)`);
+  });
+  client.on("shardError", (err, shardId) => {
+    console.error(`[discord] shard ${shardId} error:`, err);
+  });
 }
 
 /** DMs share one conversation; every server channel and thread is its own. */

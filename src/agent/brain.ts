@@ -77,15 +77,12 @@ export async function runTurn(trigger: Trigger, opts: { discordMessageId?: strin
           ...(includeGuardedTrading ? EV_CLAW_GUARDED_TRADING_TOOL_NAMES : []),
           ...(robinhoodMcp ? getRobinhoodAllowedToolNames() : []),
         ],
-        maxTurns: 8, // allow a few tool-call round trips per user prompt
+        maxTurns: 12, // allow several tool-call round trips — #trading's Robinhood research tools can need a few
         abortController,
       },
     })) {
       if (message.type === "result") {
-        finalText =
-          message.subtype === "success"
-            ? message.result
-            : `(agent error: ${message.subtype} — ${message.errors.join("; ")})`;
+        finalText = message.subtype === "success" ? message.result : formatResultError(message.subtype, message.errors);
       }
     }
   } catch (err) {
@@ -110,4 +107,21 @@ export async function runTurn(trigger: Trigger, opts: { discordMessageId?: strin
   });
 
   return reply;
+}
+
+/**
+ * A raw `(agent error: error_max_turns — )` with no errors array (common
+ * case — hitting the turn cap isn't itself an SDK-reported error) is a bad,
+ * cryptic reply. Found live: "what's the current strategy" burned through
+ * the whole tool-call budget because the model had no way to answer a
+ * question about ev-claw's own implementation — fixed properly via
+ * contextBuilder's trading-status section, but this fallback stays as a
+ * clearer message for whatever next case hits the cap for a different reason.
+ */
+export function formatResultError(subtype: string, errors: string[]): string {
+  if (subtype === "error_max_turns") {
+    return "(I used up my tool-call budget on that without reaching an answer — try rephrasing, or ask something more specific.)";
+  }
+  const detail = errors.length > 0 ? errors.join("; ") : "no further detail reported";
+  return `(agent error: ${subtype} — ${detail})`;
 }
