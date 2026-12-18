@@ -5,6 +5,7 @@ import { createDiscordClient } from "./discord/client.js";
 import { registerHandlers } from "./discord/handlers.js";
 import { registerNotifyClient } from "./discord/notify.js";
 import { startCronLoop } from "./scheduler/cron.js";
+import { startMttpV4Engine } from "./scheduler/mttpV4ScanJob.js";
 
 const TASK_RUNNER_INTERVAL_MS = 10 * 60 * 1000; // 10 minutes
 const TRADING_SCAN_INTERVAL_MS = 60 * 1000; // 1 minute — matches the playbook's 1-min candle granularity
@@ -28,6 +29,12 @@ async function main() {
 
   startCronLoop();
   console.log("[scheduler] cron loop started");
+
+  // Additive to (never a replacement for) v3.1's trading_scan job above —
+  // off by default; see config.mttpV4Enabled's own doc comment.
+  if (config.mttpV4Enabled) {
+    startMttpV4Engine();
+  }
 }
 
 /** Idempotent: only creates each default job once, the first boot it's relevant. */

@@ -20,6 +20,8 @@ describe("buildContext's trading status section", () => {
   beforeEach(async () => {
     const { getDb } = await import("../db/client.js");
     getDb().exec("DELETE FROM trading_state");
+    getDb().exec("DELETE FROM mttp_setups");
+    getDb().exec("DELETE FROM mttp_risk_ledger");
   });
 
   it("is present (and grounded, not guessed) for the trading channel — the whole point: answering without a tool call", async () => {
@@ -33,10 +35,31 @@ describe("buildContext's trading status section", () => {
     expect(text).toContain("No open position");
   });
 
+  it("also includes the separate MTTP v4.0 engine status, disabled by default", async () => {
+    const { buildContext } = await import("./contextBuilder.js");
+    const text = buildContext({ type: "chat", content: "what's the current strategy?", channel: { conversationId: "chan-trading" } });
+
+    expect(text).toContain("MTTP v4.0 engine status");
+    expect(text).toContain("DISABLED (EV_CLAW_MTTP_V4_ENABLED unset)");
+    expect(text).toContain("no session data yet");
+  });
+
+  it("reports signal-only mode and the known blockers, so the agent can't claim the engine is trading", async () => {
+    const { buildContext } = await import("./contextBuilder.js");
+    const text = buildContext({ type: "chat", content: "is the v4 engine trading?", channel: { conversationId: "chan-trading" } });
+
+    expect(text).toContain("SIGNAL-ONLY");
+    expect(text).toContain("never opens a position");
+    expect(text).toContain("KNOWN BLOCKERS");
+    // The 80%-objective correction must be visible, not quietly dropped.
+    expect(text).toContain("unreachable by construction");
+  });
+
   it("is absent for a non-trading channel", async () => {
     const { buildContext } = await import("./contextBuilder.js");
     const text = buildContext({ type: "chat", content: "hi", channel: { conversationId: "chan-other" } });
     expect(text).not.toContain("Automated trading status");
+    expect(text).not.toContain("MTTP v4.0 engine status");
   });
 
   it("reflects an open position when one exists", async () => {

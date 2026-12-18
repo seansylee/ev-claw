@@ -8,6 +8,8 @@ import {
 import { listActiveTasks } from "../db/repositories/tasks.js";
 import { listNotes, listNotesAcrossChannels, type MemoryNoteRow } from "../db/repositories/memoryNotes.js";
 import { getTradesToday, getTradingState } from "../db/repositories/tradingState.js";
+import { listSetupsForSession } from "../db/repositories/mttpSetups.js";
+import { getLedger } from "../db/repositories/mttpRiskLedger.js";
 import { config } from "../config.js";
 import { isTradingChannel } from "./tools/index.js";
 import { todayEtDateString } from "../trading/marketClock.js";
@@ -71,6 +73,7 @@ export function buildContext(trigger: Trigger): string {
 
   if (isTradingChannel(conversationId, config.tradingChannelIds)) {
     sections.push(describeTradingStatus());
+    sections.push(describeMttpV4Status());
   }
 
   if (activeTasks.length > 0) {
@@ -124,6 +127,34 @@ function describeTradingStatus(): string {
     "Section 6E's obstruction check (prior-day levels / opening range / 5m swing highs) is not implemented. If asked what's implemented vs. not, answer from this summary — don't guess or search for it.",
   ];
   return `## Automated trading status\n${lines.join("\n")}`;
+}
+
+/**
+ * MTTP v4.0 (src/trading/mttp/) is a SEPARATE, additive engine from the
+ * v3.1/Mode-A one described above — bidirectional (calls+puts), SPY+QQQ,
+ * options-based. Grounded the same way: factual summary from code, so a
+ * question about it doesn't burn tool-call budget flailing with Robinhood
+ * research tools that can't answer questions about ev-claw's own code.
+ */
+function describeMttpV4Status(): string {
+  const now = new Date();
+  const todayEt = todayEtDateString(now);
+  const setups = listSetupsForSession(todayEt);
+  const ledger = getLedger(todayEt);
+  const openPositions = setups.filter((s) => s.state === "POSITION_OPEN" || s.state === "EXIT_PENDING" || s.state === "ENTRY_PENDING");
+
+  const lines = [
+    `Separate from the Mode-A strategy above. ${config.mttpV4Enabled ? "ENABLED — polling real market/account data every 5s during market hours" : "DISABLED (EV_CLAW_MTTP_V4_ENABLED unset) — not running at all right now"}.`,
+    `Mode: ${config.mttpV4SizingEnabled ? "SIZING ENABLED — will size positions and simulate paper fills" : "SIGNAL-ONLY — evaluates every gate and journals every candidate, but never opens a position (EV_CLAW_MTTP_V4_SIZING_ENABLED unset)"}.`,
+    "Strategy: MTTP v4.0 spec, T1_COMBINED trigger only (the 4 research-only triggers under entryTriggers/research/ are never reachable from this live path). 18 trend gates on 30m/15m/5m, a pullback+confirmation state machine on 1m, ITM option contract selection (delta 0.65-0.80), 7.5%/15% premium target/stop, 15-minute max hold.",
+    "Even with sizing enabled, fills are SIMULATED against live quotes. Placing a real options order would require explicitly calling Robinhood's place_option_order, which no code in this repo does anywhere.",
+    "Why signal-only is the default (audit 2026-12-17): (1) the 0.50% premium cap needs ~$80k-160k of equity to afford one compliant contract and the account holds ~$1,000, so sizing returns Q=0 regardless; (2) the exit geometry puts the profit target ~2.1x further away than the technical stop, fixing break-even near 42.7% vs ~32% for a coin flip — the ~9-point edge the trend filter must supply has never been measured.",
+    "The spec's 80% win-rate objective is unreachable by construction (a far target plus a near stop makes wins the minority outcome). The acceptance gate now derives break-even from realized win/loss magnitudes instead — see performanceAnalyzer.evaluateAcceptance.",
+    "KNOWN BLOCKERS, unfixed: option-chain pagination is ignored so no tradeable strike is ever seen; 5m bars are fetched today-only so ADX/DMI cannot warm up before the 11:30 entry-window close; the per-candle guard is missing so the 5s poll re-processes the same 1m bar; and no 20-session volume store exists so RVOL gates always fail. Any one of these alone means NO_TRADE.",
+    `Today (${todayEt}): ${ledger ? `E0 frozen at $${ledger.starting_equity.toFixed(2)}, realized net $${ledger.realized_net.toFixed(2)}, ${ledger.filled_entries_count} of 3 entries used.` : "no session data yet (hasn't ticked today, or is disabled)."} ${openPositions.length > 0 ? `${openPositions.length} setup(s) mid-lifecycle: ${openPositions.map((s) => `${s.symbol} ${s.direction > 0 ? "CALL" : "PUT"} (${s.state})`).join(", ")}.` : "No open position."}`,
+    "If asked what's implemented vs. not here, answer from this summary — don't guess or search for it.",
+  ];
+  return `## MTTP v4.0 engine status\n${lines.join("\n")}`;
 }
 
 function describeCrossChannelActivity(excludeConversationId: string): string[] {
