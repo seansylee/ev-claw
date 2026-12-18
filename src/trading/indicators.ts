@@ -68,7 +68,9 @@ export function rsi(closes: number[], period = 14): (number | undefined)[] {
 }
 
 function rsiFromAverages(avgGain: number, avgLoss: number): number {
+  if (avgGain === 0 && avgLoss === 0) return 50;
   if (avgLoss === 0) return 100;
+  if (avgGain === 0) return 0;
   const rs = avgGain / avgLoss;
   return 100 - 100 / (1 + rs);
 }
@@ -183,4 +185,62 @@ export function slopeDown(series: (number | undefined)[], index: number, lookbac
   const then = series[index - lookback];
   if (now === undefined || then === undefined) return undefined;
   return now < then;
+}
+
+/**
+ * MTTP v4.0 spec section 4's "Slope" definition (`value[t] - value[t-lookback]`),
+ * used for both EMA21 slope and VWAP slope — same formula, different series.
+ * Unlike slopeUp/slopeDown (v3.1, boolean-only), this returns the signed
+ * delta so a direction-generic gate can test `d*slope > 0`.
+ */
+export function slope(series: (number | undefined)[], index: number, lookback = 3): number | undefined {
+  const now = series[index];
+  const then = series[index - lookback];
+  if (now === undefined || then === undefined) return undefined;
+  return now - then;
+}
+
+/**
+ * MTTP v4.0 spec section 4's chop gate: over the last `lookback` (30) completed
+ * 1m bars, sign(close - contemporaneous VWAP), zeros removed, count changes
+ * between adjacent remaining signs. Requires all `lookback` bars to have a
+ * valid VWAP sample (undefined otherwise) — a bar that nets to exactly zero
+ * doesn't invalidate the window, it's just excluded from the sign sequence.
+ */
+export function chopCount(bars: Bar[], vwap: (number | undefined)[], lookback = 30): number | undefined {
+  const start = bars.length - lookback;
+  if (start < 0) return undefined;
+
+  const signs: number[] = [];
+  for (let i = start; i < bars.length; i++) {
+    const v = vwap[i];
+    if (v === undefined) return undefined;
+    const diff = bars[i].close - v;
+    if (diff === 0) continue;
+    signs.push(diff > 0 ? 1 : -1);
+  }
+
+  let changes = 0;
+  for (let i = 1; i < signs.length; i++) {
+    if (signs[i] !== signs[i - 1]) changes++;
+  }
+  return changes;
+}
+
+/**
+ * MTTP v4.0 spec section 4's RVOL: current bar volume divided by the
+ * arithmetic mean of volume from the exact same session-relative bar
+ * interval across the preceding 20 eligible sessions. The caller is
+ * responsible for gathering `priorSessionVolumesAtSameInterval` — the
+ * volume observed at that identical session-relative bar on each of the
+ * most recent sessions where that interval exists and is valid, oldest
+ * first, current session already excluded. This function only enforces the
+ * "require 20 observations and positive mean" rule and does the division.
+ */
+export function rvol(currentVolume: number, priorSessionVolumesAtSameInterval: number[]): number | undefined {
+  if (priorSessionVolumesAtSameInterval.length < 20) return undefined;
+  const sample = priorSessionVolumesAtSameInterval.slice(-20);
+  const mean = sample.reduce((a, b) => a + b, 0) / sample.length;
+  if (mean <= 0) return undefined;
+  return currentVolume / mean;
 }

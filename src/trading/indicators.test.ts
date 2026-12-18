@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { adxDmi, atr, ema, rsi, sessionVwap, sma, slopeDown, slopeUp, volumeSma } from "./indicators.js";
+import { adxDmi, atr, chopCount, ema, rsi, rvol, sessionVwap, sma, slope, slopeDown, slopeUp, volumeSma } from "./indicators.js";
 import type { Bar } from "./types.js";
 
 function bar(partial: Partial<Bar> & { high: number; low: number; close: number }): Bar {
@@ -36,6 +36,18 @@ describe("rsi", () => {
     const out = rsi([1, 2, 3, 4], 2);
     expect(out[2]).toBe(100);
     expect(out[3]).toBe(100);
+  });
+
+  it("is 0 when every change is a loss (avgGain = 0)", () => {
+    const out = rsi([4, 3, 2, 1], 2);
+    expect(out[2]).toBe(0);
+    expect(out[3]).toBe(0);
+  });
+
+  it("is 50 when there is no change at all (avgGain = avgLoss = 0)", () => {
+    const out = rsi([5, 5, 5, 5], 2);
+    expect(out[2]).toBe(50);
+    expect(out[3]).toBe(50);
   });
 });
 
@@ -112,5 +124,66 @@ describe("adxDmi", () => {
     const bars: Bar[] = Array.from({ length: 10 }, (_, i) => bar({ high: 10 + i, low: 9 + i, close: 9.5 + i }));
     const out = adxDmi(bars, 14);
     expect(out[out.length - 1].adx).toBeUndefined();
+  });
+});
+
+describe("slope", () => {
+  it("returns the signed delta vs. `lookback` entries ago", () => {
+    const series = [1, 2, 3, 2, 5];
+    expect(slope(series, 4, 3)).toBe(3); // 5 - series[1]=2
+    expect(slope(series, 3, 2)).toBe(0); // series[3]=2 - series[1]=2
+  });
+
+  it("is undefined when there isn't enough history yet", () => {
+    const series = [1, 2, 3, 2, 5];
+    expect(slope(series, 1, 3)).toBeUndefined();
+  });
+});
+
+describe("chopCount", () => {
+  // VWAP pinned flat at 10; closes alternate above/below it so every bar's
+  // sign flips from the previous one: lookback=4 means 4 bars -> 3 adjacent
+  // comparisons -> 3 changes.
+  it("counts sign changes between adjacent bars, zeros excluded, over the lookback window", () => {
+    const bars: Bar[] = [11, 9, 11, 9].map((close) => bar({ high: close, low: close, close }));
+    const vwapSeries = bars.map(() => 10);
+    expect(chopCount(bars, vwapSeries, 4)).toBe(3);
+  });
+
+  it("excludes a bar that closes exactly on VWAP from the sign sequence instead of invalidating the window", () => {
+    const closes = [11, 10, 9]; // middle bar is exactly on VWAP (sign 0, removed)
+    const bars: Bar[] = closes.map((close) => bar({ high: close, low: close, close }));
+    const vwapSeries = bars.map(() => 10);
+    // After removing the zero: signs = [+1, -1] -> 1 change.
+    expect(chopCount(bars, vwapSeries, 3)).toBe(1);
+  });
+
+  it("is undefined if any bar in the lookback window lacks a valid VWAP sample", () => {
+    const bars: Bar[] = [11, 9, 11].map((close) => bar({ high: close, low: close, close }));
+    const vwapSeries: (number | undefined)[] = [10, undefined, 10];
+    expect(chopCount(bars, vwapSeries, 3)).toBeUndefined();
+  });
+
+  it("is undefined if fewer than `lookback` bars exist yet", () => {
+    const bars: Bar[] = [11, 9].map((close) => bar({ high: close, low: close, close }));
+    const vwapSeries = bars.map(() => 10);
+    expect(chopCount(bars, vwapSeries, 3)).toBeUndefined();
+  });
+});
+
+describe("rvol", () => {
+  it("divides current volume by the mean of the last 20 same-interval prior-session volumes", () => {
+    const history = Array.from({ length: 20 }, () => 100);
+    expect(rvol(150, history)).toBeCloseTo(1.5, 6);
+  });
+
+  it("is undefined with fewer than 20 prior observations", () => {
+    const history = Array.from({ length: 19 }, () => 100);
+    expect(rvol(150, history)).toBeUndefined();
+  });
+
+  it("is undefined when the mean of prior volumes is not positive", () => {
+    const history = Array.from({ length: 20 }, () => 0);
+    expect(rvol(150, history)).toBeUndefined();
   });
 });
